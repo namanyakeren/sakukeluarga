@@ -5,18 +5,18 @@ import {
   formatDateID,
   formatIDR,
   monthLabelID,
-  parseMonthKey,
   recentMonths,
   utcToDateInput,
 } from "@saku/shared";
-import { AutoSubmitSelect } from "@/components/auto-submit-select";
+import { PeriodFields } from "@/components/period-fields";
 import { DeleteButton } from "@/components/delete-button";
-import { IconEdit, IconList, IconPlus, IconSearch } from "@/components/icons";
+import { IconDownload, IconEdit, IconList, IconPlus, IconSearch } from "@/components/icons";
 import { ScopeSelect } from "@/components/scope-select";
 import { TransactionDialog } from "@/components/tx-dialog";
 import { Badge, EmptyState, PageHeader, SectionCard, cn } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { deleteTransactionAction } from "@/lib/actions/transactions";
+import { periodParams, resolvePeriod } from "@/lib/period";
 import {
   getFilterOptions,
   getTransactionPage,
@@ -31,20 +31,19 @@ function str(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function buildHref(
+function buildParams(
   base: TransactionFilters,
   overrides: Partial<TransactionFilters & { member?: string }>,
-): string {
-  const params = new URLSearchParams();
+) {
   const merged = { ...base, ...overrides };
-  params.set("m", merged.month);
+  const params = periodParams(merged.period);
   if (merged.type) params.set("type", merged.type);
   if (merged.walletId) params.set("walletId", merged.walletId);
   if (merged.categoryId) params.set("categoryId", merged.categoryId);
   if (merged.q) params.set("q", merged.q);
   if (overrides.member) params.set("member", overrides.member);
   if (merged.page && merged.page > 1) params.set("page", String(merged.page));
-  return `/transactions?${params.toString()}`;
+  return params;
 }
 
 export default async function TransactionsPage({
@@ -58,9 +57,7 @@ export default async function TransactionsPage({
   const member = str(params.member);
   const scope = await resolveScope(user, member);
 
-  const monthRaw = str(params.m);
-  const month =
-    monthRaw === "all" ? "all" : (parseMonthKey(monthRaw) ?? currentMonthKey());
+  const period = resolvePeriod(str(params.m), str(params.from), str(params.to), true);
   const type = str(params.type);
   const walletId = str(params.walletId);
   const categoryId = str(params.categoryId);
@@ -68,7 +65,7 @@ export default async function TransactionsPage({
   const page = Math.max(1, Number(str(params.page) ?? "1") || 1);
 
   const filters: TransactionFilters = {
-    month,
+    period,
     type,
     walletId,
     categoryId,
@@ -84,9 +81,12 @@ export default async function TransactionsPage({
 
   const todayDate = utcToDateInput(new Date());
   const monthChoices = recentMonths(18);
+  if (period.start && period.month !== "custom" && !monthChoices.includes(period.month)) {
+    monthChoices.unshift(period.month);
+  }
   const showingAll = scope.selected === "all";
   const hasFilters =
-    month !== currentMonthKey() ||
+    period.month !== currentMonthKey() ||
     Boolean(type) ||
     Boolean(walletId) ||
     Boolean(categoryId) ||
@@ -97,6 +97,11 @@ export default async function TransactionsPage({
       <PageHeader title="Transaksi" description="Semua pemasukan, pengeluaran, dan transfer.">
         {scope.canSwitch ? (
           <ScopeSelect members={scope.members} selected={scope.selected} />
+        ) : null}
+        {!period.error ? (
+          <a href={`/api/export?${buildParams(filters, { member, page: 1 })}`} className="btn-ghost">
+            <IconDownload className="h-4 w-4" /> Ekspor CSV
+          </a>
         ) : null}
         <TransactionDialog
           wallets={selfOptions.wallets}
@@ -119,32 +124,32 @@ export default async function TransactionsPage({
       >
         {member ? <input type="hidden" name="member" value={member} /> : null}
 
-        <AutoSubmitSelect name="m" defaultValue={month} className="input" ariaLabel="Bulan">
-          <option value="all">Semua bulan</option>
-          {monthChoices.map((key) => (
-            <option key={key} value={key}>
-              {monthLabelID(key)}
-            </option>
-          ))}
-        </AutoSubmitSelect>
+        <div className="col-span-full grid gap-2 sm:grid-cols-3 sm:items-end">
+          <PeriodFields
+            key={`${period.month}:${period.from}:${period.to}`}
+            period={period}
+            allowAll
+            months={monthChoices.map((key) => ({ key, label: monthLabelID(key) }))}
+          />
+        </div>
 
-        <AutoSubmitSelect
+        <select
           name="type"
           defaultValue={type ?? ""}
           className="input"
-          ariaLabel="Jenis"
+          aria-label="Jenis"
         >
           <option value="">Semua jenis</option>
           <option value="EXPENSE">Pengeluaran</option>
           <option value="INCOME">Pemasukan</option>
           <option value="TRANSFER">Transfer</option>
-        </AutoSubmitSelect>
+        </select>
 
-        <AutoSubmitSelect
+        <select
           name="walletId"
           defaultValue={walletId ?? ""}
           className="input"
-          ariaLabel="Dompet"
+          aria-label="Dompet"
         >
           <option value="">Semua dompet</option>
           {filterOptions.wallets.map((wallet) => (
@@ -153,13 +158,13 @@ export default async function TransactionsPage({
               {showingAll ? ` · ${wallet.ownerName}` : ""}
             </option>
           ))}
-        </AutoSubmitSelect>
+        </select>
 
-        <AutoSubmitSelect
+        <select
           name="categoryId"
           defaultValue={categoryId ?? ""}
           className="input"
-          ariaLabel="Kategori"
+          aria-label="Kategori"
         >
           <option value="">Semua kategori</option>
           {filterOptions.categories.map((category) => (
@@ -168,7 +173,7 @@ export default async function TransactionsPage({
               {showingAll ? ` · ${category.ownerName}` : ""}
             </option>
           ))}
-        </AutoSubmitSelect>
+        </select>
 
         <div className="relative col-span-2 md:col-span-1">
           <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -184,6 +189,7 @@ export default async function TransactionsPage({
           Terapkan
         </button>
       </form>
+      {period.error ? <p role="alert" className="text-sm text-rose-700">{period.error}</p> : null}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-slate-500">
         <span>
@@ -206,7 +212,7 @@ export default async function TransactionsPage({
       </div>
 
       <SectionCard
-        title={month === "all" ? "Semua transaksi" : monthLabelID(month)}
+        title={period.label}
         description={`Halaman ${data.page} dari ${data.pageCount}`}
         bodyClassName="px-0 py-0"
       >
@@ -309,7 +315,7 @@ export default async function TransactionsPage({
         <div className="flex items-center justify-between">
           {data.page > 1 ? (
             <Link
-              href={buildHref(filters, { page: data.page - 1, member })}
+              href={`/transactions?${buildParams(filters, { page: data.page - 1, member })}`}
               className="btn-ghost btn-sm"
             >
               ← Sebelumnya
@@ -322,7 +328,7 @@ export default async function TransactionsPage({
           </span>
           {data.page < data.pageCount ? (
             <Link
-              href={buildHref(filters, { page: data.page + 1, member })}
+              href={`/transactions?${buildParams(filters, { page: data.page + 1, member })}`}
               className="btn-ghost btn-sm"
             >
               Berikutnya →

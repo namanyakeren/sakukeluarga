@@ -4,7 +4,7 @@ import {
   getSummary,
   getWalletBalances,
   getWalletBalancesForUsers,
-  type Prisma,
+  Prisma,
 } from "@saku/db";
 import {
   currentMonthKey,
@@ -16,6 +16,8 @@ import {
   type TxKind,
 } from "@saku/shared";
 import type { SessionUser } from "./auth";
+import type { Period } from "./period";
+import { summarizeMovements } from "./report-totals";
 
 export const PAGE_SIZE = 20;
 
@@ -252,7 +254,7 @@ export async function getDashboardData(user: SessionUser, scope: Scope) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export interface TransactionFilters {
-  month: string;
+  period: Period;
   type?: string;
   walletId?: string;
   categoryId?: string;
@@ -284,9 +286,9 @@ export interface TxRow {
 function buildWhere(scope: Scope, filters: Omit<TransactionFilters, "page">): Prisma.TransactionWhereInput {
   const conditions: Prisma.TransactionWhereInput[] = [scopeTransactionWhere(scope)];
 
-  if (filters.month && filters.month !== "all") {
-    const range = monthRange(filters.month);
-    conditions.push({ occurredAt: { gte: range.start, lt: range.end } });
+  if (filters.period.error) conditions.push({ id: { in: [] } });
+  if (filters.period.start && filters.period.end) {
+    conditions.push({ occurredAt: { gte: filters.period.start, lt: filters.period.end } });
   }
 
   if (filters.type === "INCOME" || filters.type === "EXPENSE" || filters.type === "TRANSFER") {
@@ -294,7 +296,8 @@ function buildWhere(scope: Scope, filters: Omit<TransactionFilters, "page">): Pr
   }
 
   if (filters.walletId) {
-    conditions.push({ OR: [{ walletId: filters.walletId }, { toWalletId: filters.walletId }] });
+    const wallet = { id: filters.walletId, userId: { in: scope.userIds } };
+    conditions.push({ OR: [{ wallet }, { type: "TRANSFER", toWallet: wallet }] });
   }
 
   if (filters.categoryId) {
@@ -370,7 +373,7 @@ export async function getTransactionPage(scope: Scope, filters: TransactionFilte
     prisma.transaction.findMany({
       where,
       include: TX_INCLUDE,
-      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       skip,
       take: PAGE_SIZE,
     }),
@@ -394,52 +397,79 @@ export async function getTransactionPage(scope: Scope, filters: TransactionFilte
   };
 }
 
-export async function getTransactionsForExport(
-  scope: Scope,
-  filters: Omit<TransactionFilters, "page">,
-): Promise<TxRow[]> {
-  const where = buildWhere(scope, filters);
-  const rows = await prisma.transaction.findMany({
-    where,
-    include: TX_INCLUDE,
-    orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
-    take: 5000,
-  });
-  return rows.map((row) => mapTxRow(row as TxWithRelations, scope));
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Laporan
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function getReportData(scope: Scope, month: string) {
-  const range = monthRange(month);
-  const months = recentMonths(6, range.start);
+export async function getReportData(
+  scope: Scope,
+  filters: Omit<TransactionFilters, "page">,
+  includeDetails = false,
+) {
+  const where = buildWhere(scope, filters);
+  const ledgerWhere = buildWhere(scope, { period: filters.period, walletId: filters.walletId });
+  const isFiltered = Boolean(filters.type || filters.categoryId || filters.q?.trim());
 
-  const [summary, expenseCategories, incomeCategories, trend, transactionCount] =
-    await Promise.all([
-      getSummary(scope.userIds, range.start, range.end),
-      getCategoryTotals(scope.userIds, range.start, range.end, "EXPENSE"),
-      getCategoryTotals(scope.userIds, range.start, range.end, "INCOME"),
-      getMonthlyTrend(scope.userIds, months),
-      prisma.transaction.count({
-        where: {
-          userId: { in: scope.userIds },
-          type: { in: ["INCOME", "EXPENSE"] },
-          occurredAt: { gte: range.start, lt: range.end },
-        },
+  return prisma.$transaction(async (db) => {
+    const wallets = await db.wallet.findMany({
+      where: { userId: { in: scope.userIds }, id: filters.walletId || undefined },
+      select: { id: true, initialBalance: true },
+    });
+    const walletIds = new Set(wallets.map((wallet) => wallet.id));
+    const groups = (condition: Prisma.TransactionWhereInput) => db.transaction.groupBy({
+      by: ["type", "walletId", "toWalletId", "categoryId"],
+      where: condition,
+      _sum: { amount: true },
+      _count: { _all: true },
+    });
+    const [current, history, ledger, categories, details] = await Promise.all([
+      groups(where),
+      filters.period.start ? groups({
+        AND: [scopeTransactionWhere(scope), { occurredAt: { lt: filters.period.start } }, {
+          OR: [{ walletId: { in: [...walletIds] } }, { type: "TRANSFER", toWalletId: { in: [...walletIds] } }],
+        }],
+      }) : [],
+      isFiltered ? groups(ledgerWhere) : null,
+      db.category.findMany({
+        where: { userId: { in: scope.userIds } }, select: { id: true, name: true, emoji: true },
       }),
+      includeDetails ? db.transaction.findMany({
+        where, include: TX_INCLUDE,
+        orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      }) : [],
     ]);
+    const summary = summarizeMovements(current, walletIds);
+    const opening = wallets.reduce((total, wallet) => total + wallet.initialBalance, 0n)
+      + summarizeMovements(history, walletIds).change;
+    // Filter isi transaksi tidak mengubah saldo sesungguhnya pada dompet terpilih.
+    const closing = opening + (ledger ? summarizeMovements(ledger, walletIds).change : summary.change);
+    const categoryById = new Map(categories.map((item) => [item.id, item]));
+    const categoryTotals = (kind: TxKind) => {
+      const totals = new Map<string, { name: string; emoji: string; total: bigint }>();
+      for (const row of current) {
+        if (row.type !== kind) continue;
+        const category = row.categoryId ? categoryById.get(row.categoryId) : undefined;
+        const name = category?.name ?? "Tanpa kategori";
+        const item = totals.get(name) ?? { name, emoji: category?.emoji ?? "❔", total: 0n };
+        item.total += row._sum.amount ?? 0n;
+        totals.set(name, item);
+      }
+      return [...totals.values()].sort((a, b) => Number(b.total - a.total));
+    };
+    const rows = details.map((row) => ({
+      ...mapTxRow(row, scope),
+      amount: row.amount,
+      transferIn: row.type === "TRANSFER" && !walletIds.has(row.walletId),
+      transferInternal: row.type === "TRANSFER" && walletIds.has(row.walletId)
+        && row.toWalletId !== null && walletIds.has(row.toWalletId),
+    }));
 
-  return {
-    month: range.key,
-    summary,
-    expenseCategories: expenseCategories.filter((item) => item.total > 0),
-    incomeCategories: incomeCategories.filter((item) => item.total > 0),
-    trend,
-    transactionCount,
-    topExpenses: expenseCategories.filter((item) => item.total > 0).slice(0, 5),
-  };
+    return {
+      summary, opening, closing, isFiltered, rows,
+      incomeCategories: categoryTotals("INCOME"),
+      expenseCategories: categoryTotals("EXPENSE"),
+    };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000 });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
