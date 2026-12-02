@@ -62,12 +62,18 @@ export default async function ReportsPage({
 
       <form method="get" action="/reports" className="card grid gap-2 p-3 sm:grid-cols-4 sm:items-end">
         {member ? <input type="hidden" name="member" value={member} /> : null}
+        <div className="sm:col-span-4">
+          <h2 className="text-sm font-semibold text-slate-900">Filter periode laporan</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Pilih bulan atau isi tanggal mulai dan akhir, lalu terapkan filter. Ekspor CSV mengikuti periode yang diterapkan.
+          </p>
+        </div>
         <PeriodFields
           key={`${period.month}:${period.from}:${period.to}`}
           period={period}
           months={months.map((key) => ({ key, label: monthLabelID(key) }))}
         />
-        <button type="submit" className="btn-ghost">Terapkan</button>
+        <button type="submit" className="btn-primary">Terapkan filter</button>
       </form>
       {period.error ? <p role="alert" className="text-sm text-rose-700">{period.error}</p> : null}
       {report ? (

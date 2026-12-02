@@ -2,7 +2,7 @@
  * Satu sumber versi aplikasi. Naikkan APP_VERSION setiap rilis dan catat
  * perubahannya di CHANGELOG.md.
  */
-export const APP_VERSION = "0.15.0";
+export const APP_VERSION = "0.16.0";
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export interface AppVersionEntry {
@@ -15,6 +15,11 @@ export interface AppVersionEntry {
 export const APP_VERSION_HISTORY: AppVersionEntry[] = [
   {
     version: APP_VERSION,
+    date: "2026-12-02",
+    note: "Filter tanggal laporan selalu terlihat; isi tanggal untuk memilih rentang khusus dan ekspor hasilnya.",
+  },
+  {
+    version: "0.15.0",
     date: "2026-12-02",
     note: "Ringkasan CSV, rentang tanggal transaksi dan laporan, serta saldo awal dan akhir periode.",
   },

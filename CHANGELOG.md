@@ -3,6 +3,12 @@
 Semua perubahan penting aplikasi Saku Keluarga. Versi aktif ada di
 `packages/shared/src/version.ts` dan tampil di sidebar serta halaman Pengaturan.
 
+## 0.16.0 — 2026-12-02
+
+- Kolom tanggal mulai dan akhir selalu terlihat pada filter Laporan dan Transaksi.
+- Mengisi tanggal otomatis memilih rentang khusus; ekspor CSV mengikuti periode
+  yang sudah diterapkan.
+
 ## 0.15.0 — 2026-12-02
 
 - Filter tanggal mulai dan akhir di Transaksi dan Laporan, termasuk saat ekspor.
