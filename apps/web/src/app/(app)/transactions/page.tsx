@@ -185,7 +185,7 @@ export default async function TransactionsPage({
           />
         </div>
 
-        <button type="submit" className="btn-ghost">
+        <button type="submit" className="btn-primary">
           Terapkan
         </button>
       </form>
