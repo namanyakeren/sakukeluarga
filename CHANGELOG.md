@@ -3,7 +3,7 @@
 Semua perubahan penting aplikasi Saku Keluarga. Versi aktif ada di
 `packages/shared/src/version.ts` dan tampil di sidebar serta halaman Pengaturan.
 
-## 0.3.0 — 2026-12-02
+## 0.15.0 — 2026-12-02
 
 - Filter tanggal mulai dan akhir di Transaksi dan Laporan, termasuk saat ekspor.
 - CSV menampilkan saldo awal dan akhir, sumber pemasukan, pengeluaran per kategori,

@@ -2,7 +2,7 @@
  * Satu sumber versi aplikasi. Naikkan APP_VERSION setiap rilis dan catat
  * perubahannya di CHANGELOG.md.
  */
-export const APP_VERSION = "0.3.0";
+export const APP_VERSION = "0.15.0";
 export const APP_VERSION_LABEL = `v${APP_VERSION}`;
 
 export interface AppVersionEntry {
